@@ -14,7 +14,7 @@ jobs:
   dashboard:
     if: github.repository == 'ParbtaniA/venzaura-ops' && github.ref == 'refs/heads/tech-dashboard'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       PUBLIC_URL: https://tech.venzaura.com/
       SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@ae788ca5869d5247bb45f97c32ff69ccef4f7fd2/tech-dashboard/dashboard.js" integrity="sha384-UdJZ/LA5adNSE+qTdvTIouXX5yKNVToEhS/Yn/g10/omvjNAylSdNVC6US/lgjs7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
@@ -59,7 +59,9 @@ jobs:
           for kind,key in zip(('conversation','build','automation','code','file'),('conversations30','builds30','automation30','code30','files30')):
               assert sum(r['k']==kind and instant(r['t'])>=stamp-dt.timedelta(days=30) for r in pulse['events'])==pulse['totals'][key]
           print("Release integrity, daily counts and five source metrics verified.")
+      # Routine data refreshes and tests never request a Netlify credential.
       - name: Enable the verified homepage snippet once on tech.venzaura.com
+        if: contains(github.event.head_commit.message, '[activate-dashboard]')
         shell: python
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.VENZAURA_TECH_NETLIFY_TOKEN }}
@@ -112,3 +114,198 @@ jobs:
               if n<2: time.sleep(4)
           else:
               raise SystemExit('Activation pending. The public page does not contain the tested snippet.')
+      - name: Verify live page structure and actual feed URLs and count daily activity independently
+        shell: python
+        run: |
+          import datetime as dt, hashlib, json, base64, os, re, time, urllib.request
+          from zoneinfo import ZoneInfo
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          site = os.environ['PUBLIC_URL']
+          origin = site.rstrip('/')
+          tag = os.environ['SCRIPT']
+          root = 'https://raw.githubusercontent.com/ParbtaniA/venzaura-ops/'
+          tip = root + os.environ['GITHUB_SHA'] + '/tech-dashboard/'
+          feed = root + 'tech-dashboard/tech-dashboard/chatgpt.json'
+          script, digest = re.search(r'src="([^"]+)" integrity="sha384-([^"]+)"', tag).groups()
+
+          def read(url, external=False):
+              for trial in range(3):
+                  try:
+                      req = urllib.request.Request(url, headers={'Origin':origin, 'Cache-Control':'no-cache'})
+                      with urllib.request.urlopen(req, timeout=15) as f:
+                          assert f.status == 200 and f.geturl() == url, 'Unexpected HTTP status or redirect'
+                          if external:
+                              assert f.headers.get('Access-Control-Allow-Origin') in ('*', origin), 'Missing CORS at public asset'
+                          if url == script:
+                              assert f.headers.get_content_type() in ('application/javascript','text/javascript'), 'Wrong script MIME'
+                          if url == site:
+                              assert f.headers.get_content_type() == 'text/html', 'Wrong HTML MIME'
+                          data = f.read(4500001)
+                          assert 0 < len(data) <= 4500000
+                          return data
+                  except Exception:
+                      if trial == 2: raise
+                      time.sleep(3)
+
+          class Page(HTMLParser):
+              void = set('area base br col embed hr img input link meta param source track wbr'.split())
+              def __init__(self):
+                  super().__init__()
+                  self.path, self.seen, self.scripts = [], set(), []
+              def handle_starttag(self, name, attrs):
+                  a = dict(attrs)
+                  i = a.get('id')
+                  parent = self.path[-1][1] if self.path else None
+                  ids = {x[1] for x in self.path}
+                  if i == 'live' and 'top' in ids: self.seen.add('live')
+                  if parent == 'live' and 'kpis' in (a.get('class') or '').split(): self.seen.add('kpis')
+                  if i in ('rhythm','days') and 'live' in ids: self.seen.add(i)
+                  if i == 'contact-form': self.seen.add(i)
+                  if i == 'links' and 'projects' in ids: self.seen.add(i)
+                  if name == 'script' and 'venzaura-ops@' in (a.get('src') or ''): self.scripts.append(a)
+                  if name not in self.void: self.path.append((name,i))
+              def handle_endtag(self,name):
+                  for i in reversed(range(len(self.path))):
+                      if self.path[i][0] == name:
+                          del self.path[i:]
+                          break
+
+          html = read(site).decode()
+          page = Page()
+          page.feed(html)
+          page.close()
+          missing = {'live','kpis','rhythm','days','contact-form','links'} - page.seen
+          assert not missing, 'Missing page elements: ' + ', '.join(sorted(missing))
+          assert html.count(tag) == len(page.scripts) == 1 and page.scripts[0]['src'] == script
+          assert 'venzaura-activity.js' not in html
+          source = read(script, True)
+          assert base64.b64encode(hashlib.sha384(source).digest()).decode() == digest
+          assert source == read(tip+'dashboard.js') and feed.encode() in source
+          print('One active dashboard. Page elements, JavaScript integrity, content type and CORS passed.')
+
+          expected = json.loads(read(tip+'chatgpt.json'))
+          # The raw branch address can briefly serve the previous revision.
+          for attempt in range(12):
+              raw = read(feed, True)
+              assert len(raw) < 16384
+              chat = json.loads(raw)
+              if chat == expected: break
+              if attempt < 11: time.sleep(30)
+          else: raise AssertionError('The public ChatGPT file still differs from this revision.')
+          now = dt.datetime.now(dt.timezone.utc)
+          zone = ZoneInfo('America/New_York')
+          today = now.astimezone(zone).date()
+          assert 0 <= (today-dt.date.fromisoformat(chat['through'])).days <= 1, 'ChatGPT cutoff is stale'
+          assert all(type(n) is int and 0 <= n <= 10000 for row in chat['rows'] for n in row[1:])
+          assert all(type(n) is int for n in chat['totals'])
+          pulse = json.loads(read(site+'pulse.json'))
+          def day(s):
+              return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(zone).date()
+          rows = {(today-dt.timedelta(days=i)).isoformat():[0]*9 for i in range(89,-1,-1)}
+          for event in pulse['events']:
+              k = {'conversation':0, 'build':3, 'automation':6, 'code':7, 'file':8}[event['k']]
+              key = day(event['t']).isoformat()
+              if key in rows: rows[key][k] += 1
+          for key, threads, artifacts in chat['rows']:
+              if key in rows: rows[key][1],rows[key][4] = threads,artifacts
+          for r in rows.values(): r[2],r[5] = r[0]+r[1],r[3]+r[4]
+          print('Live ChatGPT feed matches the branch. Cutoff',chat['through'],'and anonymous totals',chat['totals'])
+          print('Claude event count',len(pulse['events']),'generated',pulse['generated_at'])
+          Path('verified.js').write_bytes(source)
+          Path('checks.json').write_text(json.dumps(dict(now=int(now.timestamp()*1000), chat=chat, pulse=pulse, feed=feed, rows=rows)))
+      - name: Test release calculations, charts, CSV and recovery with the live inputs
+        shell: bash
+        run: |
+          node <<'CHECK'
+          // Run the pinned release against its two recorded HTTP responses with a minimal DOM test double.
+          const fs=require('node:fs'), assert=require('node:assert/strict'), vm=require('node:vm');
+          const {chat,pulse,now,feed,rows}=JSON.parse(fs.readFileSync('checks.json'));
+          const code=fs.readFileSync('verified.js','utf8');
+          const el=()=>({dataset:{},style:{},classList:{add(){},remove(){},toggle(){}},querySelector:()=>el(),querySelectorAll:()=>[],focus(){},remove(){},setAttribute(){},prepend(){},before(){},sheet:{},parentElement:{classList:{toggle(){}}}});
+          const keys=['threads','artifacts','runs','code','files'], cols=[2,5,6,7,8];
+          const ids={}, get=id=>ids[id]??=el();
+          const periods=[7,30,90].map(range=>({ ...el(),dataset:{range} }));
+          const metrics=keys.map(key=>({...el(),dataset:{key}}));
+          const ui={...el(),getElementById:get,querySelectorAll:s=>s==='#period button'?periods:s==='.metric'?metrics:[]};
+          const live=el(), shell=el();
+          let csv, mode='ok', reads=0;
+          const document={
+            querySelector:s=>s==='#top #live'?live:null,
+            getElementById:()=>null,addEventListener(){},
+            head:{append(){}},body:{...el(),append(){}},
+            createElement:()=>({...el(),click(){},attachShadow:()=>ui})
+          };
+          const runtime={document,location:{pathname:'/'},innerWidth:400,
+            ResizeObserver:class {observe(){}},window:{addEventListener(){},dispatchEvent(){}},
+            Date:class extends Date {static now(){return now}},
+            Event,Blob,URL:{createObjectURL(x){csv=x;return 'mock'},revokeObjectURL(){}},
+            requestAnimationFrame:f=>f(),setInterval(){},setTimeout(){},AbortSignal,
+            fetch:async(url,o)=>{
+              assert.equal(o.credentials,'omit');assert.equal(o.redirect,'error');reads++;
+              assert.ok(url==='/pulse.json'||url===feed);
+              if(mode==='down' || (mode==='offline' && url===feed)) throw Error('offline');
+              const body=url===feed?(mode==='corrupt'?{...chat,totals:[-1,-1]}:chat):pulse;
+              return {ok:true,headers:{get(){return null}},text:async()=>JSON.stringify(body)}
+            }
+          };
+          get('plot').clientWidth=305;get('plot').clientHeight=240;
+          vm.runInNewContext(code,runtime,{timeout:10000});
+          (async()=>{
+            await new Promise(resolve=>setImmediate(resolve));
+            assert.match(get('feedStatus').textContent||'',/^Feed verified/);
+            assert.match(get('stamps').textContent,/ChatGPT through/);
+            assert.equal(reads,2);
+            for(const button of periods){
+              const n=button.dataset.range, expected=Object.entries(rows).slice(-n);
+              const totals=cols.map(i=>expected.reduce((acc,[d,r])=>acc+r[i],0));
+              button.onclick();
+              const kpis=[...get('kpis').innerHTML.matchAll(/class="mval"><strong>([\d,]+)/g)].map(m=>Number(m[1].replaceAll(',','')));
+              assert.deepEqual(kpis,totals,'Metric cards');
+              assert.equal((get('heat').innerHTML.match(/class="tile"/g)||[]).length,5*n);
+              const foot=get('daily').innerHTML.split('<tfoot>')[1];
+              const values=[...foot.matchAll(/<th>(\d+)<\/th>/g)].map(m=>+m[1]);
+              assert.deepEqual(cols.map(i=>values[i]),totals,'Table footer');
+              get('export').onclick();
+              const list=(await csv.text()).trim().split('\r\n').slice(1);
+              assert.equal(list.length,n);
+              expected.forEach(([d,r],i)=>assert.equal(list[i],[d,...r,'partial'].join(','),'Daily CSV row'));
+              for(const [j,metric] of metrics.entries())for(const width of [305,880]){
+                get('plot').clientWidth=width;metric.onclick();
+                const s=get('plot').innerHTML;
+                assert.ok(!/NaN|Infinity/.test(s));
+                assert.equal((s.match(/class="hit"/g)||[]).length,n);
+                const bars=new Map();
+                let ratio;
+                for(const [,index,src,count,height] of s.matchAll(/<rect data-day="(\d+)" data-source="(\d+)" data-count="(\d+)" [^>]*? height="([\d.e+-]+)"/g)){
+                  const k=index+':'+src;
+                  assert(!bars.has(k));bars.set(k,+count);
+                  ratio??=height/count;
+                  assert.ok(+height>0 && Math.abs(height/count-ratio)<1e-7,'Bar heights must be proportional');
+                }
+                for(const [i,[d,r]] of expected.entries()){
+                  const channels=j<2?[r[j*3],r[j*3+1]]:[r[cols[j]]];
+                  channels.forEach((value,src)=>assert.equal(bars.get((90-n+i)+':'+src)||0,value,d+' '+keys[j]));
+                }
+                assert.equal([...bars.values()].reduce((a,b)=>a+b,0),totals[j]);
+                const ring=get('ring').innerHTML;
+                assert.ok(ring.includes('<strong>'+totals[j].toLocaleString('en-US')+'</strong>'));
+                const angles=[...ring.matchAll(/stroke-dasharray="([\d.e+-]+) /g)].map(m=>+m[1]);
+                assert.ok(Math.abs(angles.reduce((a,b)=>a+b,0)-(totals[j]?360:0))<1e-7);
+              }
+              console.log(n+' days verified: conversations, artifacts, runs, repo-days, file updates = '+totals.join(', '));
+            }
+            const stable=get('daily').innerHTML;
+            for(mode of ['ok','offline','corrupt','down','ok']){
+              await get('refresh').onclick();
+              assert.equal(get('daily').innerHTML,stable);
+              if(mode==='down')assert.match(get('feedStatus').textContent,/Refresh failed/);
+              if(mode==='corrupt'||mode==='offline')assert.match(get('stamps').textContent,/saved on/);
+            }
+            assert.equal(reads,12);
+            assert.match(get('feedStatus').textContent,/Feed verified/);
+            assert.match(get('stamps').textContent,/ChatGPT through/);
+            console.log('Verified daily rows, charts at two widths, CSV, repeated refreshes, outage, invalid input and recovery.');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          CHECK
