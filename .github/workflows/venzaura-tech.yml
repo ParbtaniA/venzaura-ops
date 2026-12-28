@@ -1,0 +1,114 @@
+name: VenzAura dashboard release
+on:
+  push:
+    branches: [tech-dashboard]
+    paths:
+      - '.github/workflows/venzaura-tech.yml'
+      - 'tech-dashboard/dashboard.js'
+      - 'tech-dashboard/chatgpt.json'
+permissions: {}
+concurrency:
+  group: venzaura-tech-release
+  cancel-in-progress: false
+jobs:
+  dashboard:
+    if: github.repository == 'ParbtaniA/venzaura-ops' && github.ref == 'refs/heads/tech-dashboard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PUBLIC_URL: https://tech.venzaura.com/
+      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@ae788ca5869d5247bb45f97c32ff69ccef4f7fd2/tech-dashboard/dashboard.js" integrity="sha384-UdJZ/LA5adNSE+qTdvTIouXX5yKNVToEhS/Yn/g10/omvjNAylSdNVC6US/lgjs7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
+    steps:
+      - name: Verify the immutable JavaScript release and both public feeds
+        shell: python
+        run: |
+          import base64, datetime as dt, hashlib, json, os, re, time, urllib.request
+          def read(url):
+              for n in range(3):
+                  try:
+                      with urllib.request.urlopen(url,timeout=15) as f:
+                          assert f.geturl() == url
+                          b=f.read(4500001)
+                          assert 0<len(b)<=4500000
+                          return b
+                  except Exception:
+                      if n==2: raise
+                      time.sleep(3)
+          tag=os.environ["SCRIPT"]
+          url,expected=re.search('src="([^"]+)" integrity="sha384-([^"]+)"',tag).groups()
+          assert url.startswith('https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@')
+          data=read(url)
+          assert base64.b64encode(hashlib.sha384(data).digest()).decode()==expected
+          root='https://raw.githubusercontent.com/ParbtaniA/venzaura-ops/'+os.environ['GITHUB_SHA']+'/tech-dashboard/'
+          assert data==read(root+'dashboard.js')
+          chat=json.loads(read(root+'chatgpt.json'))
+          assert sorted(chat)==['coverage','rows','through','totals','version'] and chat['version']==1 and chat['coverage']=='partial'
+          end=dt.date.fromisoformat(chat['through'])
+          assert end<=dt.datetime.now(dt.timezone.utc).date()
+          rows=chat['rows']
+          assert len(rows)<=90 and [r[0] for r in rows]==sorted(set(r[0] for r in rows))
+          for day,x,y in rows:
+              assert 0<=(end-dt.date.fromisoformat(day)).days<90
+              assert type(x)==type(y)==int and min(x,y)>=0 and 0<x+y<=20000
+          assert [sum(r[i] for r in rows) for i in (1,2)]==chat['totals']
+          pulse=json.loads(read(os.environ['PUBLIC_URL']+'pulse.json'))
+          def instant(s): return dt.datetime.fromisoformat(s.replace('Z','+00:00'))
+          stamp=instant(pulse['generated_at'])
+          assert -600<=(dt.datetime.now(dt.timezone.utc)-stamp).total_seconds()<=36*3600
+          assert pulse['window_days']==90 and pulse['events']
+          for kind,key in zip(('conversation','build','automation','code','file'),('conversations30','builds30','automation30','code30','files30')):
+              assert sum(r['k']==kind and instant(r['t'])>=stamp-dt.timedelta(days=30) for r in pulse['events'])==pulse['totals'][key]
+          print("Release integrity, daily counts and five source metrics verified.")
+      - name: Enable the verified homepage snippet once on tech.venzaura.com
+        shell: python
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.VENZAURA_TECH_NETLIFY_TOKEN }}
+        run: |
+          import json, os, urllib.request
+          tag=os.environ['SCRIPT']
+          url=os.environ['PUBLIC_URL']
+          with urllib.request.urlopen(url,timeout=15) as f:
+              assert f.geturl()==url
+              page=f.read(4000000).decode()
+          assert all(s in page for s in ['rhythm','bubbles','contact-form'])
+          if tag in page:
+              print('Correct snippet already present.')
+              raise SystemExit(0)
+          token=os.environ.get('NETLIFY_AUTH_TOKEN')
+          if not token:
+              print('::warning::Activation pending. Save the verified snippet in Netlify on your Mac. No site setting was changed.')
+              raise SystemExit(0)
+          assert 'venzaura-ops@' not in page and 'venzaura-activity.js' not in page
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          client=urllib.request.build_opener(NoRedirect())
+          def api(path='',body=None):
+              endpoint='https://api.netlify.com/api/v1/sites/tech.venzaura.com'+path
+              request=urllib.request.Request(endpoint,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=json.dumps(body).encode() if body else None)
+              with client.open(request,timeout=20) as f:
+                  assert f.geturl()==endpoint
+                  return json.load(f)
+          site=api()
+          assert site['custom_domain']=='tech.venzaura.com' and site['name']=='incandescent-capybara-565f62'
+          title='VenzAura Dashboard'
+          items=api('/snippets')
+          assert isinstance(items,list)
+          same=[s for s in items if s.get('title')==title or 'venzaura-ops@' in (s.get('general') or '')]
+          if same:
+              assert len(same)==1 and same[0]['general'].strip()==tag
+          else:
+              api('/snippets',{'title':title,'general':tag,'general_position':'footer'})
+          assert sum((s.get('general') or '').strip()==tag for s in api('/snippets'))==1
+      - name: Report actual public activation independently of staging
+        shell: python
+        run: |
+          import os,time,urllib.request
+          for n in range(3):
+              with urllib.request.urlopen(os.environ['PUBLIC_URL'],timeout=15) as f:
+                  page=f.read(4000000).decode()
+              if page.count(os.environ['SCRIPT'])==1:
+                  print("The tested snippet is present on the public domain.")
+                  break
+              if n<2: time.sleep(4)
+          else:
+              raise SystemExit('Activation pending. The public page does not contain the tested snippet.')
