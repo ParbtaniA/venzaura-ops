@@ -6,6 +6,8 @@ on:
       - '.github/workflows/venzaura-tech.yml'
       - 'tech-dashboard/dashboard.js'
       - 'tech-dashboard/chatgpt.json'
+      - 'tech-dashboard/motion.js'
+      - 'tech-dashboard/venzaura.mp4'
 permissions: {}
 concurrency:
   group: venzaura-tech-release
@@ -17,7 +19,7 @@ jobs:
     timeout-minutes: 10
     env:
       PUBLIC_URL: https://tech.venzaura.com/
-      STUDIO: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@76fd5c969465736486d71d1d78265768bc2539ea/tech-dashboard/motion.js" integrity="sha384-ETXv3MXV3ggY6bcSw0riyhuYo1oyYd33G/xXTpKHOK3vcWXKrJjMsZGfo94ToAY4" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
+      STUDIO: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@51e9c660d8bce476b233ed55c85f4b5d550c6b6a/tech-dashboard/motion.js" integrity="sha384-r5nCHtb5fpvczcM6atoGLmE14CYJaN45YTyh6D20fSLnKm6FNgAyqHPhcL5Q7OC7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
       SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@ae788ca5869d5247bb45f97c32ff69ccef4f7fd2/tech-dashboard/dashboard.js" integrity="sha384-UdJZ/LA5adNSE+qTdvTIouXX5yKNVToEhS/Yn/g10/omvjNAylSdNVC6US/lgjs7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
     steps:
       - name: Verify the immutable JavaScript release and both public feeds
@@ -313,11 +315,8 @@ jobs:
             console.log('Verified daily rows, charts at two widths, CSV, repeated refreshes, outage, invalid input and recovery.');
           })().catch(e=>{console.error(e);process.exitCode=1});
           CHECK
-      - name: Verify motion assets and enable the new visual layer once
-        if: contains(github.event.head_commit.message, '[activate-studio]')
+      - name: Verify live animation and match both assets to this release
         shell: python
-        env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.VENZAURA_TECH_NETLIFY_TOKEN }}
         run: |
           import os, json, urllib.request, hashlib, base64, re, time
           base = os.environ['PUBLIC_URL']
@@ -341,49 +340,16 @@ jobs:
                       time.sleep(7)
           program=read(src,True)
           assert base64.b64encode(hashlib.sha384(program).digest()).decode()==expected
-          film_url='https://raw.githubusercontent.com/ParbtaniA/venzaura-ops/1300a3c3a4f41e9bc1e70e57f508e2bd3f9b35f2/tech-dashboard/venzaura.mp4'
+          film_url='https://raw.githubusercontent.com/ParbtaniA/venzaura-ops/8993ec03f67ecf4ed13342213e6a3bb51bbf8cef/tech-dashboard/venzaura.mp4'
           assert film_url.encode() in program
           video=read(film_url,True)
-          assert video[4:8]==b'ftyp' and hashlib.sha256(video).hexdigest()=='15e14f6c564b6eb4e133956e8d45594eb4c60f77ce3f5c4d01c4983f32131c46'
-          assert b'15e14f6c564b6eb4e133956e8d45594eb4c60f77ce3f5c4d01c4983f32131c46' in program
+          assert video[4:8]==b'ftyp' and hashlib.sha256(video).hexdigest()=='11c4f94f37ca377f62ffa31c4e891d3af4e90dc57242eb4c8213f1ab6f760c18'
+          assert b'11c4f94f37ca377f62ffa31c4e891d3af4e90dc57242eb4c8213f1ab6f760c18' in program
           print('Motion release verified. JavaScript, poster, MP4 and cross-origin access passed.')
           home=read(base).decode()
           assert home.count(primary)==1
-          if tag in home:
-              assert home.count(tag)==1
-              print('The motion script is present on the public domain.')
-              raise SystemExit(0)
-          assert '/tech-dashboard/motion.js' not in home
-          token=os.environ.get('NETLIFY_AUTH_TOKEN')
-          if not token:
-              print('::warning::The new graphics are staged. The Netlify connection for this job cannot edit snippets. No site setting was changed.')
-              raise SystemExit(0)
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self,*args,**kwargs):return None
-          client=urllib.request.build_opener(NoRedirect())
-          def api(path='',body=None):
-              url='https://api.netlify.com/api/v1/sites/93c1d842-aa9b-4aa3-9b17-6426e814e473'+path
-              request=urllib.request.Request(url,data=json.dumps(body).encode() if body else None,
-                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
-              with client.open(request,timeout=15) as result:
-                  assert result.geturl()==url
-                  return json.load(result)
-          site=api()
-          assert site['id']=='93c1d842-aa9b-4aa3-9b17-6426e814e473' and site['custom_domain']=='tech.venzaura.com' and site['name']=='incandescent-capybara-565f62'
-          title='VenzAura Studio'
-          def current():
-              items=api('/snippets')
-              assert isinstance(items,list)
-              return [s for s in items if s.get('title')==title or '/tech-dashboard/motion.js' in (s.get('general') or '')]
-          if not current():
-              api('/snippets',{'title':title,'general':tag,'general_position':'footer'})
-          saved=current()
-          assert len(saved)==1 and saved[0]['general'].strip()==tag and saved[0]['general_position']=='footer'
-          for attempt in range(8):
-              home=read(base).decode()
-              if home.count(tag)==home.count(primary)==1:
-                  print('The motion script is present on the public domain.')
-                  break
-              time.sleep(5)
-          else: raise SystemExit('Public motion verification is pending. No second write attempted.')
 
+          assert home.count(tag)==home.count('/tech-dashboard/motion.js')==1, 'Check the live motion snippet'
+          assert program==read('https://raw.githubusercontent.com/ParbtaniA/venzaura-ops/'+os.environ['GITHUB_SHA']+'/tech-dashboard/motion.js')
+          assert video==read('https://raw.githubusercontent.com/ParbtaniA/venzaura-ops/'+os.environ['GITHUB_SHA']+'/tech-dashboard/venzaura.mp4')
+          print('The motion script is present on the public domain. Both assets match this branch.')
