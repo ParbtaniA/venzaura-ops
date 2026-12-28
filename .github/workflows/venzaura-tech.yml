@@ -20,7 +20,7 @@ jobs:
     env:
       PUBLIC_URL: https://tech.venzaura.com/
       STUDIO: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@51e9c660d8bce476b233ed55c85f4b5d550c6b6a/tech-dashboard/motion.js" integrity="sha384-r5nCHtb5fpvczcM6atoGLmE14CYJaN45YTyh6D20fSLnKm6FNgAyqHPhcL5Q7OC7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
-      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@ae788ca5869d5247bb45f97c32ff69ccef4f7fd2/tech-dashboard/dashboard.js" integrity="sha384-UdJZ/LA5adNSE+qTdvTIouXX5yKNVToEhS/Yn/g10/omvjNAylSdNVC6US/lgjs7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
+      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@32344e75ec366341b1a2a1a6fdc9c06a38b75743/tech-dashboard/dashboard.js" integrity="sha384-V13DltfJODyo8bK3dbAH0tpPKzEgSAHXeUisTyTkHKS5NHSl4eRqt0PcjrzK+D6C" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
     steps:
       - name: Verify the immutable JavaScript release and both public feeds
         shell: python
@@ -270,6 +270,32 @@ jobs:
               const kpis=[...get('kpis').innerHTML.matchAll(/class="mval"><strong>([\d,]+)/g)].map(m=>Number(m[1].replaceAll(',','')));
               assert.deepEqual(kpis,totals,'Metric cards');
               assert.equal((get('heat').innerHTML.match(/class="tile"/g)||[]).length,5*n);
+              const palette=Array.from(get('kpis').innerHTML.matchAll(/data-key="(\w+)"[^>]*?style="--color:(#[0-9a-f]{6})"/g),m=>m[2]);
+              assert.equal(new Set(palette).size,5,'Distinct category colors');
+              const heat=get('heat').innerHTML;
+              const tiles=Array.from(heat.matchAll(/<button [^>]+class="tile"[^>]*>/g),m=>m[0]);
+              const daily=get('cellInfo').innerHTML;
+              assert.equal(tiles.length,n*5);
+              assert.ok(daily.includes('datetime="'+expected[n-1][0]+'"'));
+              const dayValues=Array.from(daily.matchAll(/<b>([\d,]+)<\/b>/g),m=>+m[1].replaceAll(',',''));
+              assert.deepEqual(dayValues,cols.map(c=>expected[n-1][1][c]),'Five daily totals');
+              let nr=0;
+              for (const [k,idx] of cols.entries()) {
+                const peak=Math.max(...expected.map(([d,r])=>r[idx]),1);
+                const color=palette[k];
+                assert.ok(daily.includes('style="--row:'+color+'"'));
+                assert.ok(heat.includes('class="hname" style="--row:'+color+'"'));
+                assert.ok(heat.includes('class="htotal" style="--row:'+color+'">'+totals[k].toLocaleString('en-US')+'</span>'));
+                for(const [offset,[d,r]] of expected.entries()){
+                  const cell=tiles[k*n+offset], count=r[idx];
+                  const strength=+(32+68*count/peak).toFixed(4);
+                  const paint=count===0?'#edf1f4':count===peak?color:'color-mix(in srgb, '+color+' '+strength+'%,white)';
+                  assert.ok(cell.includes('data-k="'+keys[k]+'" data-i="'+(90-n+offset)+'" data-count="'+count+'" data-color="'+color+'"'),d+' row and date');
+                  assert.ok(cell.includes('style="--row:'+color+';background:'+paint+'"'),d+' '+keys[k]+' cell color');
+                  if(count)nr++;
+                }
+              }
+              console.log('Verified '+tiles.length+' calendar cells, '+nr+' active. Each color, count and day matched the metric tiles and source data.');
               const foot=get('daily').innerHTML.split('<tfoot>')[1];
               const values=[...foot.matchAll(/<th>(\d+)<\/th>/g)].map(m=>+m[1]);
               assert.deepEqual(cols.map(i=>values[i]),totals,'Table footer');
