@@ -8,7 +8,8 @@ on:
       - 'tech-dashboard/chatgpt.json'
       - 'tech-dashboard/motion.js'
       - 'tech-dashboard/venzaura.mp4'
-      - 'tech-dashboard/screenline.mp4'
+      - 'tech-dashboard/labelleaf.mp4'
+      - 'tech-dashboard/sixstring.mp4'
 permissions: {}
 concurrency:
   group: venzaura-tech-release
@@ -21,7 +22,7 @@ jobs:
     env:
       PUBLIC_URL: https://tech.venzaura.com/
       STUDIO: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@51e9c660d8bce476b233ed55c85f4b5d550c6b6a/tech-dashboard/motion.js" integrity="sha384-r5nCHtb5fpvczcM6atoGLmE14CYJaN45YTyh6D20fSLnKm6FNgAyqHPhcL5Q7OC7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
-      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@983de4bf1b0a141634fbe4e3afadac68d4527406/tech-dashboard/dashboard.js" integrity="sha384-UF9FkuWbHIlZcaWpkTdU/kv9cvnQP2xuinAv/eFi1q3t6xK+32jYzLCxt6bo94t1" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
+      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@55ba6466b37eb530a9206c6e0c5a4f65258da79d/tech-dashboard/dashboard.js" integrity="sha384-ZngIRJrfMKXcDA6cIu7xyjMwLq8AxCk/u3ucsrJp7j2gemjhw8TsZtWHbxVRP/ia" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
     steps:
       - name: Verify the immutable JavaScript release and both public feeds
         shell: python
@@ -221,17 +222,25 @@ jobs:
           print('Live ChatGPT feed matches the branch. Cutoff',chat['through'],'and anonymous totals',chat['totals'])
           print('Claude event count',len(pulse['events']),'generated',pulse['generated_at'])
 
-          demo_url='https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@bd847c56b23293e81ee9291b238115977dd5d712/tech-dashboard/screenline.mp4'
-          assert source.count(demo_url.encode())==2 and b'id="sl-title">Screenline' in source
-          assert b'class="sl-cta" href="#contact"' in source
+          assert b'screenline' not in source.lower() and source.count(b'kind="captions"')==2
           assert html.count('id="contact"')==1 and html.count("id='contact-form'")+html.count('id="contact-form"')==1
           assert 'Custom build or new project' in html
-          assert b'kind="captions" srclang="en"' in source and b'No audio' not in source
+
+          demo_url='https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@ba2513c8849b0850f967b6696223cc1490b55e37/tech-dashboard/labelleaf.mp4'
+          assert source.count(demo_url.encode())==2
+          assert b'class="ll-cta" href="#contact"' in source
           demo=read(demo_url,True)
-          assert b'soun' in demo and b'mp4a' in demo and b'vide' in demo, 'Missing audio or video track' 
-          assert demo[4:8]==b'ftyp' and hashlib.sha256(demo).hexdigest()=='038c6b3be4b370f0c206bd591690473b92002e3f757d7f32ae887e6ba881513d'
-          assert demo==read(tip+'screenline.mp4')
-          print('Screenline demo, contact anchor, form and media integrity verified.')
+          assert demo[4:8]==b'ftyp' and b'mp4a' in demo and b'soun' in demo and hashlib.sha256(demo).hexdigest()=='b13a236e371368047d4e71955948e801f4b927a561671820beba7098034908b1'
+          assert demo==read(tip+'labelleaf.mp4')
+          print('labelleaf narrated demo, contact anchor, form and media integrity verified.')
+
+          demo_url='https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@ba2513c8849b0850f967b6696223cc1490b55e37/tech-dashboard/sixstring.mp4'
+          assert source.count(demo_url.encode())==2
+          assert b'class="ss-cta" href="#contact"' in source
+          demo=read(demo_url,True)
+          assert demo[4:8]==b'ftyp' and b'mp4a' in demo and b'soun' in demo and hashlib.sha256(demo).hexdigest()=='f4beef97b07eff4b7e50a8c2b082db369752522bda8f3a603f2228d4f5c7bb99'
+          assert demo==read(tip+'sixstring.mp4')
+          print('sixstring narrated demo, contact anchor, form and media integrity verified.')
           Path('verified.js').write_bytes(source)
           Path('checks.json').write_text(json.dumps(dict(now=int(now.timestamp()*1000), chat=chat, pulse=pulse, feed=feed, rows=rows)))
       - name: Test release calculations, charts, CSV and recovery with the live inputs
