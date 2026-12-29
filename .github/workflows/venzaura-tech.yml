@@ -8,6 +8,7 @@ on:
       - 'tech-dashboard/chatgpt.json'
       - 'tech-dashboard/motion.js'
       - 'tech-dashboard/venzaura.mp4'
+      - 'tech-dashboard/screenline.mp4'
 permissions: {}
 concurrency:
   group: venzaura-tech-release
@@ -20,7 +21,7 @@ jobs:
     env:
       PUBLIC_URL: https://tech.venzaura.com/
       STUDIO: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@51e9c660d8bce476b233ed55c85f4b5d550c6b6a/tech-dashboard/motion.js" integrity="sha384-r5nCHtb5fpvczcM6atoGLmE14CYJaN45YTyh6D20fSLnKm6FNgAyqHPhcL5Q7OC7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
-      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@32344e75ec366341b1a2a1a6fdc9c06a38b75743/tech-dashboard/dashboard.js" integrity="sha384-V13DltfJODyo8bK3dbAH0tpPKzEgSAHXeUisTyTkHKS5NHSl4eRqt0PcjrzK+D6C" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
+      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@a269eb1c4e068b51a0a627e2afdda4338144a7bb/tech-dashboard/dashboard.js" integrity="sha384-FpErKmnNSYjpaLDareA5L/snO5+tjcQXY/MmcEjtErF1UJytvE4gFZSYw3ulI9jR" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
     steps:
       - name: Verify the immutable JavaScript release and both public feeds
         shell: python
@@ -219,6 +220,16 @@ jobs:
           for r in rows.values(): r[2],r[5] = r[0]+r[1],r[3]+r[4]
           print('Live ChatGPT feed matches the branch. Cutoff',chat['through'],'and anonymous totals',chat['totals'])
           print('Claude event count',len(pulse['events']),'generated',pulse['generated_at'])
+
+          demo_url='https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@13efb5de4d665c3952536567e58c15afe9504410/tech-dashboard/screenline.mp4'
+          assert source.count(demo_url.encode())==2 and b'id="sl-title">Screenline' in source
+          assert b'class="sl-cta" href="#contact"' in source
+          assert html.count('id="contact"')==1 and html.count("id='contact-form'")+html.count('id="contact-form"')==1
+          assert 'Custom build or new project' in html
+          demo=read(demo_url,True)
+          assert demo[4:8]==b'ftyp' and hashlib.sha256(demo).hexdigest()=='185814ae2360f1ac582628e049441d015a83ab96a09da051d65c91973e601f2d'
+          assert demo==read(tip+'screenline.mp4')
+          print('Screenline demo, contact anchor, form and media integrity verified.')
           Path('verified.js').write_bytes(source)
           Path('checks.json').write_text(json.dumps(dict(now=int(now.timestamp()*1000), chat=chat, pulse=pulse, feed=feed, rows=rows)))
       - name: Test release calculations, charts, CSV and recovery with the live inputs
