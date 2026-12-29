@@ -21,7 +21,7 @@ jobs:
     env:
       PUBLIC_URL: https://tech.venzaura.com/
       STUDIO: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@51e9c660d8bce476b233ed55c85f4b5d550c6b6a/tech-dashboard/motion.js" integrity="sha384-r5nCHtb5fpvczcM6atoGLmE14CYJaN45YTyh6D20fSLnKm6FNgAyqHPhcL5Q7OC7" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
-      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@a269eb1c4e068b51a0a627e2afdda4338144a7bb/tech-dashboard/dashboard.js" integrity="sha384-FpErKmnNSYjpaLDareA5L/snO5+tjcQXY/MmcEjtErF1UJytvE4gFZSYw3ulI9jR" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
+      SCRIPT: '<script defer src="https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@983de4bf1b0a141634fbe4e3afadac68d4527406/tech-dashboard/dashboard.js" integrity="sha384-UF9FkuWbHIlZcaWpkTdU/kv9cvnQP2xuinAv/eFi1q3t6xK+32jYzLCxt6bo94t1" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
     steps:
       - name: Verify the immutable JavaScript release and both public feeds
         shell: python
@@ -221,13 +221,15 @@ jobs:
           print('Live ChatGPT feed matches the branch. Cutoff',chat['through'],'and anonymous totals',chat['totals'])
           print('Claude event count',len(pulse['events']),'generated',pulse['generated_at'])
 
-          demo_url='https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@13efb5de4d665c3952536567e58c15afe9504410/tech-dashboard/screenline.mp4'
+          demo_url='https://cdn.jsdelivr.net/gh/ParbtaniA/venzaura-ops@bd847c56b23293e81ee9291b238115977dd5d712/tech-dashboard/screenline.mp4'
           assert source.count(demo_url.encode())==2 and b'id="sl-title">Screenline' in source
           assert b'class="sl-cta" href="#contact"' in source
           assert html.count('id="contact"')==1 and html.count("id='contact-form'")+html.count('id="contact-form"')==1
           assert 'Custom build or new project' in html
+          assert b'kind="captions" srclang="en"' in source and b'No audio' not in source
           demo=read(demo_url,True)
-          assert demo[4:8]==b'ftyp' and hashlib.sha256(demo).hexdigest()=='185814ae2360f1ac582628e049441d015a83ab96a09da051d65c91973e601f2d'
+          assert b'soun' in demo and b'mp4a' in demo and b'vide' in demo, 'Missing audio or video track' 
+          assert demo[4:8]==b'ftyp' and hashlib.sha256(demo).hexdigest()=='038c6b3be4b370f0c206bd591690473b92002e3f757d7f32ae887e6ba881513d'
           assert demo==read(tip+'screenline.mp4')
           print('Screenline demo, contact anchor, form and media integrity verified.')
           Path('verified.js').write_bytes(source)
